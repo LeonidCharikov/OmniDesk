@@ -72,6 +72,46 @@ export const FlashcardsStudyTool: React.FC = () => {
     void saveToolJson(STORAGE_KEY, decks);
   }, [decks]);
 
+  // Sync live updates pushed from Desktop MCP Bridge
+  useEffect(() => {
+    const handleExternalUpdate = (event: Event) => {
+      const detail = (event as CustomEvent<{ activeDeckId?: string }>).detail;
+      void (async () => {
+        let nextDecks: Deck[] | null = null;
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as unknown;
+            if (Array.isArray(parsed)) nextDecks = parsed as Deck[];
+          }
+        } catch {
+          // fall back to IndexedDB
+        }
+        if (!nextDecks) {
+          const stored = await loadToolJson<Deck[]>(STORAGE_KEY);
+          if (Array.isArray(stored)) nextDecks = stored;
+        }
+        if (!nextDecks) return;
+        hydratedRef.current = true;
+        setDecks(nextDecks);
+        if (detail?.activeDeckId && nextDecks.some(d => d.id === detail.activeDeckId)) {
+          setActiveDeckId(detail.activeDeckId);
+          setCurrentIdx(0);
+          setIsFlipped(false);
+          setMode('study');
+        } else if (nextDecks.length > 0 && !nextDecks.some(d => d.id === activeDeckId)) {
+          setActiveDeckId(nextDecks[0].id);
+          setCurrentIdx(0);
+          setIsFlipped(false);
+        }
+      })();
+    };
+    window.addEventListener('omnidesk-flashcards-updated', handleExternalUpdate);
+    return () => {
+      window.removeEventListener('omnidesk-flashcards-updated', handleExternalUpdate);
+    };
+  }, [activeDeckId]);
+
   const activeDeck = decks.find(d => d.id === activeDeckId) || decks[0];
   const studyQueue = activeDeck ? activeDeck.cards.filter(c => !c.known) : [];
   const activeCard = studyQueue[currentIdx % Math.max(1, studyQueue.length)];

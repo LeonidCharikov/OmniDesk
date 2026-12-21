@@ -13,12 +13,71 @@ import { useI18n } from '../../i18n/context';
 import { saveBinaryWithDialog } from '../../services/fileSystemService';
 import { compileSafeMathExpression } from '../../utils/safeMathParser';
 
-interface GraphFunction {
+export const FUNCTION_GRAPHER_STORAGE_KEY = 'omnidesk_function_grapher_v1';
+
+export interface GraphFunction {
   id: string;
   name: string;
   expr: string;
   color: string;
   visible: boolean;
+}
+
+export interface PersistedFunctionGrapherState {
+  functions: GraphFunction[];
+  centerX: number;
+  centerY: number;
+  scale: number;
+  inspectX: number;
+}
+
+const DEFAULT_FUNCTIONS: GraphFunction[] = [
+  { id: '1', name: 'f(x)', expr: 'sin(x) * 2', color: '#6366f1', visible: true },
+  { id: '2', name: 'g(x)', expr: '0.2 * x^2 - 2', color: '#f43f5e', visible: true },
+  { id: '3', name: 'h(x)', expr: 'cos(2*x)', color: '#10b981', visible: false },
+];
+
+const DEFAULT_GRAPHER_STATE: PersistedFunctionGrapherState = {
+  functions: DEFAULT_FUNCTIONS,
+  centerX: 0,
+  centerY: 0,
+  scale: 40,
+  inspectX: 1.5,
+};
+
+function loadInitialGrapherState(): PersistedFunctionGrapherState {
+  try {
+    const raw = localStorage.getItem(FUNCTION_GRAPHER_STORAGE_KEY);
+    if (!raw) return DEFAULT_GRAPHER_STATE;
+    const parsed = JSON.parse(raw) as Partial<PersistedFunctionGrapherState>;
+    const validFunctions =
+      Array.isArray(parsed.functions) && parsed.functions.length > 0
+        ? parsed.functions
+            .filter(
+              (fn): fn is GraphFunction =>
+                Boolean(fn) &&
+                typeof fn.id === 'string' &&
+                typeof fn.name === 'string' &&
+                typeof fn.expr === 'string' &&
+                typeof fn.color === 'string' &&
+                typeof fn.visible === 'boolean'
+            )
+            .slice(0, 6)
+        : DEFAULT_FUNCTIONS;
+
+    return {
+      functions: validFunctions.length > 0 ? validFunctions : DEFAULT_FUNCTIONS,
+      centerX: typeof parsed.centerX === 'number' && Number.isFinite(parsed.centerX) ? parsed.centerX : 0,
+      centerY: typeof parsed.centerY === 'number' && Number.isFinite(parsed.centerY) ? parsed.centerY : 0,
+      scale:
+        typeof parsed.scale === 'number' && Number.isFinite(parsed.scale)
+          ? Math.max(10, Math.min(500, parsed.scale))
+          : 40,
+      inspectX: typeof parsed.inspectX === 'number' && Number.isFinite(parsed.inspectX) ? parsed.inspectX : 1.5,
+    };
+  } catch {
+    return DEFAULT_GRAPHER_STATE;
+  }
 }
 
 const PRESET_FUNCTIONS: { name: string; key: string; expr: string }[] = [
@@ -33,18 +92,19 @@ const PRESET_FUNCTIONS: { name: string; key: string; expr: string }[] = [
 export const FunctionGrapherTool: React.FC = () => {
   const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const initialStateRef = useRef<PersistedFunctionGrapherState | null>(null);
+  if (!initialStateRef.current) {
+    initialStateRef.current = loadInitialGrapherState();
+  }
+  const initialState = initialStateRef.current;
 
   // Functions state
-  const [functions, setFunctions] = useState<GraphFunction[]>([
-    { id: '1', name: 'f(x)', expr: 'sin(x) * 2', color: '#6366f1', visible: true },
-    { id: '2', name: 'g(x)', expr: '0.2 * x^2 - 2', color: '#f43f5e', visible: true },
-    { id: '3', name: 'h(x)', expr: 'cos(2*x)', color: '#10b981', visible: false },
-  ]);
+  const [functions, setFunctions] = useState<GraphFunction[]>(initialState.functions);
 
   // Viewport / Coordinate space: center (centerX, centerY) in math units, scale (pixels per math unit)
-  const [centerX, setCenterX] = useState<number>(0);
-  const [centerY, setCenterY] = useState<number>(0);
-  const [scale, setScale] = useState<number>(40); // 40 pixels = 1.0 unit
+  const [centerX, setCenterX] = useState<number>(initialState.centerX);
+  const [centerY, setCenterY] = useState<number>(initialState.centerY);
+  const [scale, setScale] = useState<number>(initialState.scale); // 40 pixels = 1.0 unit
 
   // Interactive mouse state
   const [isDragging, setIsDragging] = useState(false);
@@ -52,8 +112,40 @@ export const FunctionGrapherTool: React.FC = () => {
   const [cursorCoord, setCursorCoord] = useState<{ x: number; y: number } | null>(null);
 
   // Inspector / Tangent state
-  const [inspectX, setInspectX] = useState<number>(1.5);
+  const [inspectX, setInspectX] = useState<number>(initialState.inspectX);
   const [evalResults, setEvalResults] = useState<{ f: number | null; df: number | null }>({ f: null, df: null });
+
+  // Persist state to localStorage
+  useEffect(() => {
+    try {
+      const payload: PersistedFunctionGrapherState = {
+        functions,
+        centerX,
+        centerY,
+        scale,
+        inspectX,
+      };
+      localStorage.setItem(FUNCTION_GRAPHER_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [functions, centerX, centerY, scale, inspectX]);
+
+  // Sync live updates pushed from Desktop MCP Bridge
+  useEffect(() => {
+    const handleExternalUpdate = () => {
+      const next = loadInitialGrapherState();
+      setFunctions(next.functions);
+      setCenterX(next.centerX);
+      setCenterY(next.centerY);
+      setScale(next.scale);
+      setInspectX(next.inspectX);
+    };
+    window.addEventListener('omnidesk-function-grapher-updated', handleExternalUpdate);
+    return () => {
+      window.removeEventListener('omnidesk-function-grapher-updated', handleExternalUpdate);
+    };
+  }, []);
 
   // Safe Math expression evaluator (no eval / new Function)
   const compileMath = (expr: string): ((x: number) => number) => {

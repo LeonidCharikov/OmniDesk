@@ -10,6 +10,8 @@ export const NOTES_STORAGE_KEY = 'omnidesk-notes';
 export const SNIPPETS_STORAGE_KEY = 'omnidesk_snippet_vault_v1';
 export const CHART_STUDIO_STORAGE_KEY = 'omnidesk_chart_studio_v1';
 export const DIAGRAM_STUDIO_STORAGE_KEY = 'omnidesk_diagram_studio_v2';
+export const FUNCTION_GRAPHER_STORAGE_KEY = 'omnidesk_function_grapher_v1';
+export const FLASHCARDS_STORAGE_KEY = 'omnidesk_flashcards_v1';
 export const CROSSHAIR_ACTIVE_STORAGE_KEY = 'omnidesk_crosshair_active_v1';
 export const CROSSHAIR_PREFS_STORAGE_KEY = 'omnidesk_crosshair_prefs_v1';
 
@@ -43,6 +45,7 @@ export interface McpToolInputProperty {
   enum?: string[];
   minimum?: number;
   maximum?: number;
+  items?: Record<string, unknown>;
 }
 
 export interface McpToolDescriptor {
@@ -166,6 +169,35 @@ interface SnippetRecord {
   code: string;
   favorite: boolean;
   updatedAt: number;
+}
+
+interface GrapherFunctionRecord {
+  id: string;
+  name: string;
+  expr: string;
+  color: string;
+  visible: boolean;
+}
+
+interface FunctionGrapherStateRecord {
+  functions: GrapherFunctionRecord[];
+  centerX: number;
+  centerY: number;
+  scale: number;
+  inspectX: number;
+}
+
+interface FlashcardRecord {
+  id: string;
+  front: string;
+  back: string;
+  known: boolean;
+}
+
+interface FlashcardDeckRecord {
+  id: string;
+  title: string;
+  cards: FlashcardRecord[];
 }
 
 export interface OmniDeskMcpClientOptions {
@@ -321,11 +353,13 @@ function readJsonStorage<T>(key: string, fallback: T): T {
   }
 }
 
-function writeJsonStorage(key: string, value: unknown, customEventName?: string): void {
+function writeJsonStorage(key: string, value: unknown, customEventName?: string, eventDetail?: unknown): void {
   if (typeof localStorage === 'undefined') return;
   localStorage.setItem(key, JSON.stringify(value));
   if (customEventName && typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(customEventName));
+    window.dispatchEvent(
+      eventDetail !== undefined ? new CustomEvent(customEventName, { detail: eventDetail }) : new CustomEvent(customEventName)
+    );
   }
 }
 
@@ -369,6 +403,7 @@ export const OMNIDESK_MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [
         description: { type: 'string', description: 'Optional event notes or details.' },
         color: { type: 'string', description: 'Optional color key.', enum: ['indigo', 'emerald', 'amber', 'rose', 'blue', 'purple', 'cyan', 'orange'] },
         recurrence: { type: 'string', description: 'Optional recurrence.', enum: ['none', 'daily', 'weekly'] },
+        openInUi: { type: 'boolean', description: 'When true, switch OmniDesk UI to Calendar & Planner.' },
       },
       required: ['date', 'title'],
     },
@@ -808,12 +843,57 @@ export const OMNIDESK_MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [
     },
   },
   {
+    name: 'diagram_list_shapes',
+    description: 'List all 20 Diagram Studio shape types (SQL ERD, UML, Flowcharts, Architecture), 9 relationship presets, color presets, and 6 starter templates.',
+    access: 'readonly',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
     name: 'diagram_get_current',
     description: 'Read the current Diagram Studio document (nodes, edges) along with auto-generated Mermaid syntax and SQL DDL.',
     access: 'readonly',
     inputSchema: {
       type: 'object',
       properties: {},
+    },
+  },
+  {
+    name: 'diagram_create_or_update',
+    description: 'Generate or replace the active Diagram Studio diagram using custom nodes & edges (Flowcharts, System Architecture, UML Class/Use-Case/Component, SQL ERD) or a starter template, with automatic layout and optional UI open.',
+    access: 'readwrite',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        templateId: {
+          type: 'string',
+          description: 'Optional built-in template ID to load when nodes are not provided.',
+          enum: ['sql-ecommerce', 'uml-class', 'flowchart-order', 'system-arch', 'uml-usecase', 'blank'],
+        },
+        title: { type: 'string', description: 'Diagram title.' },
+        nodes: {
+          type: 'array',
+          description: 'Array of diagram nodes (max 100). Each node: { id?, type, title, subtitle?, stereotype?, color?, x?, y?, width?, height?, columns?, attributes?, methods?, body? }.',
+          items: { type: 'object' },
+        },
+        edges: {
+          type: 'array',
+          description: 'Array of connectors (max 200). Each edge: { fromId, toId, label?, preset?, fromPort?, toPort?, routing?, lineStyle?, startMarker?, endMarker?, sourceMultiplicity?, targetMultiplicity?, color? }.',
+          items: { type: 'object' },
+        },
+        autoLayout: {
+          type: 'boolean',
+          description: 'Automatically lay out nodes in clean layers (defaults to true when custom nodes lack explicit coordinates).',
+        },
+        canvasTheme: {
+          type: 'string',
+          description: 'Canvas background theme.',
+          enum: ['dark', 'light', 'transparent'],
+        },
+        openInUi: { type: 'boolean', description: 'When true, immediately switch OmniDesk UI to Diagram Studio.' },
+      },
     },
   },
   {
@@ -828,6 +908,97 @@ export const OMNIDESK_MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [
         openInUi: { type: 'boolean', description: 'When true, immediately switch OmniDesk UI to Diagram Studio.' },
       },
       required: ['sql'],
+    },
+  },
+  {
+    name: 'grapher_get_current',
+    description: 'Read the active 2D Function Grapher expressions, viewport (centerX, centerY, scale), tangent point inspector value/slope, and preset formulas.',
+    access: 'readonly',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    name: 'grapher_plot_functions',
+    description: 'Plot 1 to 6 mathematical functions f(x), g(x), h(x)... in the 2D Function Grapher, optionally set viewport/zoom and tangent inspectX, and open the grapher in the UI.',
+    access: 'readwrite',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        functions: {
+          type: 'array',
+          description: 'Array of 1-6 functions: either expression strings (e.g. "sin(x)*2") or objects { expr, name?, color?, visible? }.',
+          items: { type: 'object' },
+        },
+        centerX: { type: 'number', description: 'Optional viewport center X in math units (default: 0).' },
+        centerY: { type: 'number', description: 'Optional viewport center Y in math units (default: 0).' },
+        scale: { type: 'number', description: 'Optional zoom scale in pixels per math unit (10-500, default: 40).', minimum: 10, maximum: 500 },
+        inspectX: { type: 'number', description: 'Optional X point for evaluating f(x0) and tangent slope f\'(x0).' },
+        openInUi: { type: 'boolean', description: 'When true, immediately switch OmniDesk UI to 2D Function Grapher.' },
+      },
+      required: ['functions'],
+    },
+  },
+  {
+    name: 'flashcards_list_decks',
+    description: 'List saved Simple Flashcards study decks and their cards, with optional deckId or search query filtering.',
+    access: 'readonly',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deckId: { type: 'string', description: 'Optional specific deck ID to retrieve.' },
+        query: { type: 'string', description: 'Optional case-insensitive filter matched against deck title or card front/back.' },
+      },
+    },
+  },
+  {
+    name: 'flashcards_create_deck',
+    description: 'Generate a new Simple Flashcards Q&A study deck with cards, save it locally, and optionally open Simple Flashcards in the UI.',
+    access: 'readwrite',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Study deck title (e.g. "Biology Cell Organelles", "Spanish Travel Phrases").' },
+        cards: {
+          type: 'array',
+          description: 'Array of flashcard objects { front, back } (1-200 cards).',
+          items: { type: 'object' },
+        },
+        openInUi: { type: 'boolean', description: 'When true, immediately switch OmniDesk UI to Simple Flashcards and select this deck.' },
+      },
+      required: ['title', 'cards'],
+    },
+  },
+  {
+    name: 'flashcards_add_cards',
+    description: 'Append one or more { front, back } cards to an existing Simple Flashcards study deck by deckId or deckTitle.',
+    access: 'readwrite',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deckId: { type: 'string', description: 'Target deck ID.' },
+        deckTitle: { type: 'string', description: 'Target deck title (case-insensitive fallback when deckId is omitted).' },
+        cards: {
+          type: 'array',
+          description: 'Array of flashcard objects { front, back } to append (1-200 cards).',
+          items: { type: 'object' },
+        },
+        openInUi: { type: 'boolean', description: 'When true, switch OmniDesk UI to Simple Flashcards and select the updated deck.' },
+      },
+      required: ['cards'],
+    },
+  },
+  {
+    name: 'flashcards_delete_deck',
+    description: 'Delete a Simple Flashcards study deck by its deckId.',
+    access: 'readwrite',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        deckId: { type: 'string', description: 'Deck ID to delete.' },
+      },
+      required: ['deckId'],
     },
   },
   {
@@ -958,6 +1129,18 @@ export const OMNIDESK_MCP_RESOURCES: ReadonlyArray<McpResourceDescriptor> = [
     uri: 'omnidesk://diagram-studio/current',
     name: 'OmniDesk Diagram Studio Current Document',
     description: 'Current Diagram Studio nodes, edges, Mermaid export, and SQL DDL export.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'omnidesk://function-grapher/current',
+    name: 'OmniDesk 2D Function Grapher Active Plot',
+    description: 'Current 2D Function Grapher expressions, viewport, and tangent point evaluation.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'omnidesk://flashcards/decks',
+    name: 'OmniDesk Simple Flashcards Decks',
+    description: 'JSON list of all saved Q&A study decks and cards in Simple Flashcards.',
     mimeType: 'application/json',
   },
   {
@@ -1443,10 +1626,39 @@ export class OmniDeskMcpClient {
         id: 'diagram-studio',
         localToolId: 'diagram-editor',
         titleKey: 'mcp_cap_diagram_studio_title',
-        defaultTitle: 'Diagram Studio (ERD / UML)',
+        defaultTitle: 'Diagram Studio (ERD / UML / Flowcharts)',
         descKey: 'mcp_cap_diagram_studio_desc',
-        defaultDesc: 'Inspect current diagrams with Mermaid/SQL export or generate auto-laid-out SQL ERDs directly from DDL.',
-        exposedMcpTools: pickExposed('diagram_get_current', 'diagram_from_sql'),
+        defaultDesc: 'Inspect diagrams with Mermaid/SQL export, generate custom Flowcharts/UML/Architecture diagrams, or import SQL ERDs from DDL.',
+        exposedMcpTools: pickExposed('diagram_list_shapes', 'diagram_get_current', 'diagram_create_or_update', 'diagram_from_sql'),
+        canRead: true,
+        canWrite,
+        isAvailable,
+      },
+      {
+        id: 'function-grapher',
+        localToolId: 'function-grapher',
+        titleKey: 'mcp_cap_function_grapher_title',
+        defaultTitle: '2D Function Grapher & Plotter',
+        descKey: 'mcp_cap_function_grapher_desc',
+        defaultDesc: 'Inspect active curves or plot multiple mathematical expressions f(x), g(x), h(x) with viewport zoom and tangent analysis.',
+        exposedMcpTools: pickExposed('grapher_get_current', 'grapher_plot_functions'),
+        canRead: true,
+        canWrite,
+        isAvailable,
+      },
+      {
+        id: 'flashcards',
+        localToolId: 'flashcards-study',
+        titleKey: 'mcp_cap_flashcards_title',
+        defaultTitle: 'Simple Flashcards (Study Deck)',
+        descKey: 'mcp_cap_flashcards_desc',
+        defaultDesc: 'Browse saved study decks, generate complete Q&A flashcard decks, append new cards, or remove decks.',
+        exposedMcpTools: pickExposed(
+          'flashcards_list_decks',
+          'flashcards_create_deck',
+          'flashcards_add_cards',
+          'flashcards_delete_deck'
+        ),
         canRead: true,
         canWrite,
         isAvailable,
@@ -1729,6 +1941,99 @@ export class OmniDeskMcpClient {
     }
   }
 
+  private async readFlashcardsStore(): Promise<FlashcardDeckRecord[]> {
+    try {
+      const { loadToolJson } = await import('./idbStorage');
+      const saved = await loadToolJson<FlashcardDeckRecord[]>(FLASHCARDS_STORAGE_KEY);
+      if (Array.isArray(saved)) return saved;
+    } catch {
+      // Fall back to localStorage below
+    }
+    const local = readJsonStorage<unknown>(FLASHCARDS_STORAGE_KEY, []);
+    return Array.isArray(local) ? (local as FlashcardDeckRecord[]) : [];
+  }
+
+  private async writeFlashcardsStore(decks: FlashcardDeckRecord[], activeDeckId?: string): Promise<void> {
+    writeJsonStorage(
+      FLASHCARDS_STORAGE_KEY,
+      decks,
+      'omnidesk-flashcards-updated',
+      activeDeckId ? { activeDeckId } : undefined
+    );
+    try {
+      const { saveToolJson } = await import('./idbStorage');
+      await saveToolJson(FLASHCARDS_STORAGE_KEY, decks);
+    } catch {
+      // localStorage mirror already written
+    }
+  }
+
+  private readFunctionGrapherState(): FunctionGrapherStateRecord {
+    const defaults: FunctionGrapherStateRecord = {
+      functions: [
+        { id: '1', name: 'f(x)', expr: 'sin(x) * 2', color: '#6366f1', visible: true },
+        { id: '2', name: 'g(x)', expr: '0.2 * x^2 - 2', color: '#f43f5e', visible: true },
+        { id: '3', name: 'h(x)', expr: 'cos(2*x)', color: '#10b981', visible: false },
+      ],
+      centerX: 0,
+      centerY: 0,
+      scale: 40,
+      inspectX: 1.5,
+    };
+    const stored = readJsonStorage<Partial<FunctionGrapherStateRecord> | null>(FUNCTION_GRAPHER_STORAGE_KEY, null);
+    if (!stored || !Array.isArray(stored.functions) || stored.functions.length === 0) {
+      return defaults;
+    }
+    const functions = stored.functions
+      .filter(
+        (fn): fn is GrapherFunctionRecord =>
+          Boolean(fn) &&
+          typeof fn.id === 'string' &&
+          typeof fn.name === 'string' &&
+          typeof fn.expr === 'string' &&
+          typeof fn.color === 'string' &&
+          typeof fn.visible === 'boolean'
+      )
+      .slice(0, 6);
+    if (functions.length === 0) return defaults;
+    return {
+      functions,
+      centerX: typeof stored.centerX === 'number' && Number.isFinite(stored.centerX) ? stored.centerX : 0,
+      centerY: typeof stored.centerY === 'number' && Number.isFinite(stored.centerY) ? stored.centerY : 0,
+      scale:
+        typeof stored.scale === 'number' && Number.isFinite(stored.scale)
+          ? Math.max(10, Math.min(500, stored.scale))
+          : 40,
+      inspectX: typeof stored.inspectX === 'number' && Number.isFinite(stored.inspectX) ? stored.inspectX : 1.5,
+    };
+  }
+
+  private async evaluateGrapherInspection(
+    state: FunctionGrapherStateRecord
+  ): Promise<{ x: number; fx: number | null; slope: number | null }> {
+    const f0 = state.functions[0];
+    if (!f0 || !f0.expr.trim()) {
+      return { x: state.inspectX, fx: null, slope: null };
+    }
+    try {
+      const { compileSafeMathExpression } = await import('../utils/safeMathParser');
+      const compiled = compileSafeMathExpression(f0.expr);
+      const val = compiled(state.inspectX);
+      if (!Number.isFinite(val)) {
+        return { x: state.inspectX, fx: null, slope: null };
+      }
+      const h = 1e-5;
+      const slope = (compiled(state.inspectX + h) - compiled(state.inspectX - h)) / (2 * h);
+      return {
+        x: state.inspectX,
+        fx: val,
+        slope: Number.isFinite(slope) ? slope : null,
+      };
+    } catch {
+      return { x: state.inspectX, fx: null, slope: null };
+    }
+  }
+
   private async readResource(uri: string): Promise<unknown | null> {
     if (uri === 'omnidesk://calendar/events') {
       return readJsonStorage<CalendarEventRecord[]>(CALENDAR_STORAGE_KEY, []);
@@ -1807,6 +2112,14 @@ export class OmniDeskMcpClient {
         mermaid: logic.exportDiagramToMermaid(doc),
         sqlDdl: logic.exportDiagramToSqlDdl(doc),
       };
+    }
+    if (uri === 'omnidesk://function-grapher/current') {
+      const state = this.readFunctionGrapherState();
+      const inspection = await this.evaluateGrapherInspection(state);
+      return { ...state, inspection };
+    }
+    if (uri === 'omnidesk://flashcards/decks') {
+      return await this.readFlashcardsStore();
     }
     if (uri === 'omnidesk://system/telemetry') {
       return await this.collectSystemInfo();
@@ -1925,7 +2238,11 @@ export class OmniDeskMcpClient {
           recurrence,
         };
         writeJsonStorage(CALENDAR_STORAGE_KEY, [...events, created], 'omnidesk-calendar-updated');
-        return this.okResult({ created });
+        const openedInUi = args.openInUi === true;
+        if (openedInUi) {
+          this.openToolInUi('calendar');
+        }
+        return this.okResult({ created, openedInUi });
       }
 
       case 'calendar_delete_event': {
@@ -2828,6 +3145,34 @@ export class OmniDeskMcpClient {
         });
       }
 
+      case 'diagram_list_shapes': {
+        const logic = await import('../tools/expanded/diagramEditor.logic');
+        return this.okResult({
+          shapes: logic.SHAPE_CATALOG.map(s => ({
+            type: s.type,
+            category: s.category,
+            label: s.defaultLabel,
+            defaultColor: s.defaultColor,
+            defaultWidth: s.defaultWidth,
+            defaultHeight: s.defaultHeight,
+          })),
+          relationshipPresets: logic.RELATIONSHIP_PRESETS.map(p => ({
+            id: p.id,
+            label: p.defaultLabel,
+            lineStyle: p.lineStyle,
+            startMarker: p.startMarker,
+            endMarker: p.endMarker,
+            sourceMultiplicity: p.sourceMultiplicity,
+            targetMultiplicity: p.targetMultiplicity,
+          })),
+          colors: logic.NODE_COLOR_PRESETS,
+          templates: logic.DIAGRAM_TEMPLATES.map(tpl => ({
+            id: tpl.id,
+            label: tpl.defaultLabel,
+          })),
+        });
+      }
+
       case 'diagram_get_current': {
         const logic = await import('../tools/expanded/diagramEditor.logic');
         const stored = readJsonStorage<Partial<import('../tools/expanded/diagramEditor.logic').DiagramDocument> | null>(
@@ -2872,6 +3217,258 @@ export class OmniDeskMcpClient {
           })),
           mermaid: logic.exportDiagramToMermaid(doc),
           sqlDdl: logic.exportDiagramToSqlDdl(doc),
+        });
+      }
+
+      case 'diagram_create_or_update': {
+        const logic = await import('../tools/expanded/diagramEditor.logic');
+        const existing = readJsonStorage<Partial<import('../tools/expanded/diagramEditor.logic').DiagramDocument> | null>(
+          DIAGRAM_STUDIO_STORAGE_KEY,
+          null
+        );
+
+        const canvasTheme: import('../tools/expanded/diagramEditor.logic').DiagramCanvasTheme =
+          args.canvasTheme === 'light' || args.canvasTheme === 'transparent' || args.canvasTheme === 'dark'
+            ? args.canvasTheme
+            : existing?.canvasTheme === 'light' || existing?.canvasTheme === 'transparent'
+              ? existing.canvasTheme
+              : 'dark';
+
+        const requestedTemplateId = typeof args.templateId === 'string' ? args.templateId.trim() : '';
+        const hasNodesInput = Array.isArray(args.nodes);
+
+        let doc: import('../tools/expanded/diagramEditor.logic').DiagramDocument;
+
+        if (!hasNodesInput && requestedTemplateId) {
+          const validTemplate = logic.DIAGRAM_TEMPLATES.find(tpl => tpl.id === requestedTemplateId);
+          if (!validTemplate) {
+            return this.errResult(
+              `Unknown diagram templateId: ${requestedTemplateId}. Valid templates: ${logic.DIAGRAM_TEMPLATES.map(t => t.id).join(', ')}`
+            );
+          }
+          const tplDoc = logic.getTemplateDocument(validTemplate.id);
+          doc = {
+            ...tplDoc,
+            title: sanitizeText(args.title, 160) || tplDoc.title,
+            canvasTheme,
+          };
+        } else if (hasNodesInput) {
+          const rawNodes = (args.nodes as unknown[]).slice(0, 100);
+          if (rawNodes.length === 0) {
+            return this.errResult('nodes array must contain at least one node (or pass templateId="blank").');
+          }
+
+          const shapeByType = new Map(logic.SHAPE_CATALOG.map(s => [s.type, s]));
+          const colorByName = new Map(logic.NODE_COLOR_PRESETS.map(c => [c.id, c.hex]));
+          const validPorts = new Set(['auto', 'top', 'right', 'bottom', 'left']);
+          const validRoutings = new Set(['orthogonal', 'bezier', 'straight']);
+          const validLineStyles = new Set(['solid', 'dashed', 'dotted']);
+          const validMarkers = new Set([
+            'none',
+            'arrow',
+            'arrow-filled',
+            'inheritance',
+            'aggregation',
+            'composition',
+            'crow-one',
+            'crow-zero-one',
+            'crow-many',
+            'crow-zero-many',
+          ]);
+
+          const builtNodes: import('../tools/expanded/diagramEditor.logic').DiagramNode[] = [];
+          const idByAlias = new Map<string, string>();
+          let allHaveExplicitCoords = true;
+
+          for (let i = 0; i < rawNodes.length; i++) {
+            const item = rawNodes[i];
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              return this.errResult(`nodes[${i}] must be an object.`);
+            }
+            const rec = item as Record<string, unknown>;
+            const rawType = typeof rec.type === 'string' ? rec.type.trim() : 'flow-process';
+            const spec = shapeByType.get(rawType as import('../tools/expanded/diagramEditor.logic').DiagramNodeType);
+            if (!spec) {
+              return this.errResult(
+                `Invalid node type "${rawType}" at nodes[${i}]. Call diagram_list_shapes to see supported shape types.`
+              );
+            }
+
+            const title = sanitizeText(rec.title, 120) || spec.defaultLabel;
+            const rawId = sanitizeText(rec.id, 64);
+            const nodeId = rawId || logic.createDiagramId('n');
+            const hasExplicitPos =
+              typeof rec.x === 'number' &&
+              Number.isFinite(rec.x) &&
+              typeof rec.y === 'number' &&
+              Number.isFinite(rec.y);
+            if (!hasExplicitPos) {
+              allHaveExplicitCoords = false;
+            }
+
+            const rawColor = typeof rec.color === 'string' ? rec.color.trim() : '';
+            const resolvedColor = /^#[0-9a-fA-F]{3,8}$/.test(rawColor)
+              ? rawColor
+              : colorByName.get(rawColor.toLowerCase()) ?? spec.defaultColor;
+
+            const width =
+              typeof rec.width === 'number' && Number.isFinite(rec.width)
+                ? Math.max(80, Math.min(800, Math.round(rec.width)))
+                : spec.defaultWidth;
+            const height =
+              typeof rec.height === 'number' && Number.isFinite(rec.height)
+                ? Math.max(44, Math.min(800, Math.round(rec.height)))
+                : spec.defaultHeight;
+
+            const node: import('../tools/expanded/diagramEditor.logic').DiagramNode = {
+              id: nodeId,
+              type: spec.type,
+              x: hasExplicitPos ? Math.round(rec.x as number) : 60 + (i % 3) * 280,
+              y: hasExplicitPos ? Math.round(rec.y as number) : 60 + Math.floor(i / 3) * 200,
+              width,
+              height,
+              title,
+              color: resolvedColor,
+              subtitle: sanitizeText(rec.subtitle, 140) || undefined,
+              stereotype: sanitizeText(rec.stereotype, 60) || undefined,
+              body: sanitizeText(rec.body, 500) || undefined,
+            };
+
+            if (Array.isArray(rec.columns)) {
+              node.columns = rec.columns
+                .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object' && !Array.isArray(c))
+                .slice(0, 40)
+                .map(c => ({
+                  id: logic.createDiagramId('c'),
+                  name: sanitizeText(c.name, 80) || 'column',
+                  dataType: sanitizeText(c.dataType, 60) || 'VARCHAR(255)',
+                  isPrimaryKey: Boolean(c.isPrimaryKey),
+                  isForeignKey: Boolean(c.isForeignKey),
+                  isUnique: Boolean(c.isUnique),
+                  isNotNull: Boolean(c.isNotNull),
+                }));
+            }
+            if (Array.isArray(rec.attributes)) {
+              node.attributes = rec.attributes
+                .map(a => sanitizeText(a, 140))
+                .filter(Boolean)
+                .slice(0, 30);
+            }
+            if (Array.isArray(rec.methods)) {
+              node.methods = rec.methods
+                .map(m => sanitizeText(m, 140))
+                .filter(Boolean)
+                .slice(0, 30);
+            }
+
+            node.height = logic.getEffectiveNodeHeight(node);
+            builtNodes.push(node);
+            idByAlias.set(nodeId, nodeId);
+            if (!idByAlias.has(title.toLowerCase())) {
+              idByAlias.set(title.toLowerCase(), nodeId);
+            }
+          }
+
+          const builtEdges: import('../tools/expanded/diagramEditor.logic').DiagramEdge[] = [];
+          const rawEdges = Array.isArray(args.edges) ? (args.edges as unknown[]).slice(0, 200) : [];
+          for (let i = 0; i < rawEdges.length; i++) {
+            const item = rawEdges[i];
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+            const rec = item as Record<string, unknown>;
+            const rawFrom = sanitizeText(rec.fromId, 120);
+            const rawTo = sanitizeText(rec.toId, 120);
+            const fromId = idByAlias.get(rawFrom) ?? idByAlias.get(rawFrom.toLowerCase());
+            const toId = idByAlias.get(rawTo) ?? idByAlias.get(rawTo.toLowerCase());
+            if (!fromId || !toId) {
+              return this.errResult(
+                `edges[${i}] references unknown node ID/title (fromId="${rawFrom}", toId="${rawTo}").`
+              );
+            }
+
+            const presetId = typeof rec.preset === 'string' ? rec.preset.trim().toLowerCase() : 'flow';
+            const preset =
+              logic.RELATIONSHIP_PRESETS.find(p => p.id === presetId) ?? logic.RELATIONSHIP_PRESETS[0];
+
+            const fromPort = (
+              typeof rec.fromPort === 'string' && validPorts.has(rec.fromPort) ? rec.fromPort : 'auto'
+            ) as import('../tools/expanded/diagramEditor.logic').PortSide;
+            const toPort = (
+              typeof rec.toPort === 'string' && validPorts.has(rec.toPort) ? rec.toPort : 'auto'
+            ) as import('../tools/expanded/diagramEditor.logic').PortSide;
+            const routing = (
+              typeof rec.routing === 'string' && validRoutings.has(rec.routing) ? rec.routing : 'orthogonal'
+            ) as import('../tools/expanded/diagramEditor.logic').EdgeRouting;
+            const lineStyle = (
+              typeof rec.lineStyle === 'string' && validLineStyles.has(rec.lineStyle)
+                ? rec.lineStyle
+                : preset.lineStyle
+            ) as import('../tools/expanded/diagramEditor.logic').EdgeLineStyle;
+            const startMarker = (
+              typeof rec.startMarker === 'string' && validMarkers.has(rec.startMarker)
+                ? rec.startMarker
+                : preset.startMarker
+            ) as import('../tools/expanded/diagramEditor.logic').EdgeMarkerType;
+            const endMarker = (
+              typeof rec.endMarker === 'string' && validMarkers.has(rec.endMarker)
+                ? rec.endMarker
+                : preset.endMarker
+            ) as import('../tools/expanded/diagramEditor.logic').EdgeMarkerType;
+
+            const rawEdgeColor = typeof rec.color === 'string' ? rec.color.trim() : '';
+            const edgeColor = /^#[0-9a-fA-F]{3,8}$/.test(rawEdgeColor)
+              ? rawEdgeColor
+              : colorByName.get(rawEdgeColor.toLowerCase()) ?? '#94a3b8';
+
+            builtEdges.push({
+              id: sanitizeText(rec.id, 64) || logic.createDiagramId('e'),
+              fromId,
+              toId,
+              fromPort,
+              toPort,
+              label: sanitizeText(rec.label, 80),
+              sourceMultiplicity: sanitizeText(rec.sourceMultiplicity, 20) || preset.sourceMultiplicity,
+              targetMultiplicity: sanitizeText(rec.targetMultiplicity, 20) || preset.targetMultiplicity,
+              routing,
+              lineStyle,
+              startMarker,
+              endMarker,
+              color: edgeColor,
+            });
+          }
+
+          const shouldAutoLayout =
+            args.autoLayout === true || (args.autoLayout !== false && !allHaveExplicitCoords);
+          const finalNodes = shouldAutoLayout ? logic.autoLayoutNodes(builtNodes, builtEdges) : builtNodes;
+
+          doc = {
+            title: sanitizeText(args.title, 160) || 'Generated Diagram',
+            nodes: finalNodes,
+            edges: builtEdges,
+            canvasTheme,
+            showGrid: existing?.showGrid !== false,
+            snapToGrid: existing?.snapToGrid !== false,
+          };
+        } else {
+          return this.errResult('Provide either a nodes array or a templateId.');
+        }
+
+        writeJsonStorage(DIAGRAM_STUDIO_STORAGE_KEY, doc, 'omnidesk-diagram-studio-updated');
+
+        const openedInUi = args.openInUi === true;
+        if (openedInUi) {
+          this.openToolInUi('diagram-editor');
+        }
+
+        return this.okResult({
+          title: doc.title,
+          nodeCount: doc.nodes.length,
+          edgeCount: doc.edges.length,
+          nodes: doc.nodes.map(n => ({ id: n.id, type: n.type, title: n.title })),
+          mermaid: logic.exportDiagramToMermaid(doc),
+          sqlDdl: doc.nodes.some(n => n.type === 'sql-table' || n.type === 'sql-view')
+            ? logic.exportDiagramToSqlDdl(doc)
+            : undefined,
+          openedInUi,
         });
       }
 
@@ -2924,6 +3521,262 @@ export class OmniDeskMcpClient {
           mermaid: logic.exportDiagramToMermaid(doc),
           openedInUi,
         });
+      }
+
+      case 'grapher_get_current': {
+        const state = this.readFunctionGrapherState();
+        const inspection = await this.evaluateGrapherInspection(state);
+        return this.okResult({
+          ...state,
+          inspection,
+          presets: [
+            { name: 'Parabola & Roots', expr: 'x^2 - 4' },
+            { name: 'Damped Wave', expr: 'sin(3*x) * exp(-0.25*abs(x))' },
+            { name: 'Sinc Function', expr: 'sin(x) / x' },
+            { name: 'Cubic Polynomial', expr: '0.2*x^3 - x^2 - x + 2' },
+            { name: 'Gaussian Bell', expr: '3 * exp(-0.5 * x^2)' },
+            { name: 'Rational Function', expr: '(2*x) / (x^2 + 1)' },
+          ],
+        });
+      }
+
+      case 'grapher_plot_functions': {
+        if (!Array.isArray(args.functions) || args.functions.length === 0) {
+          return this.errResult('functions array with 1 to 6 expressions is required.');
+        }
+
+        const defaultNames = ['f(x)', 'g(x)', 'h(x)', 'p(x)', 'q(x)', 'r(x)'];
+        const defaultColors = ['#6366f1', '#f43f5e', '#10b981', '#f59e0b', '#06b6d4', '#a855f7'];
+        const { compileSafeMathExpression } = await import('../utils/safeMathParser');
+
+        const rawItems = (args.functions as unknown[]).slice(0, 6);
+        const nextFunctions: GrapherFunctionRecord[] = [];
+
+        for (let i = 0; i < rawItems.length; i++) {
+          const item = rawItems[i];
+          let expr = '';
+          let name = defaultNames[i] ?? `f${i + 1}(x)`;
+          let color = defaultColors[i % defaultColors.length];
+          let visible = true;
+
+          if (typeof item === 'string') {
+            expr = sanitizeText(item, 300);
+          } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const rec = item as Record<string, unknown>;
+            expr = sanitizeText(rec.expr, 300);
+            const customName = sanitizeText(rec.name, 24);
+            if (customName) name = customName;
+            const customColor = typeof rec.color === 'string' ? rec.color.trim() : '';
+            if (/^#[0-9a-fA-F]{3,8}$/.test(customColor)) color = customColor;
+            if (typeof rec.visible === 'boolean') visible = rec.visible;
+          } else {
+            return this.errResult(`functions[${i}] must be a math expression string or { expr, name?, color?, visible? } object.`);
+          }
+
+          if (!expr) {
+            return this.errResult(`functions[${i}].expr is required.`);
+          }
+
+          try {
+            compileSafeMathExpression(expr);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Invalid math expression';
+            return this.errResult(`Invalid expression at functions[${i}] ("${expr}"): ${msg}`);
+          }
+
+          nextFunctions.push({
+            id: String(i + 1),
+            name,
+            expr,
+            color,
+            visible,
+          });
+        }
+
+        const existing = this.readFunctionGrapherState();
+        const nextState: FunctionGrapherStateRecord = {
+          functions: nextFunctions,
+          centerX:
+            typeof args.centerX === 'number' && Number.isFinite(args.centerX)
+              ? args.centerX
+              : existing.centerX,
+          centerY:
+            typeof args.centerY === 'number' && Number.isFinite(args.centerY)
+              ? args.centerY
+              : existing.centerY,
+          scale:
+            typeof args.scale === 'number' && Number.isFinite(args.scale)
+              ? Math.max(10, Math.min(500, args.scale))
+              : existing.scale,
+          inspectX:
+            typeof args.inspectX === 'number' && Number.isFinite(args.inspectX)
+              ? args.inspectX
+              : existing.inspectX,
+        };
+
+        writeJsonStorage(FUNCTION_GRAPHER_STORAGE_KEY, nextState, 'omnidesk-function-grapher-updated');
+
+        const openedInUi = args.openInUi === true;
+        if (openedInUi) {
+          this.openToolInUi('function-grapher');
+        }
+
+        const inspection = await this.evaluateGrapherInspection(nextState);
+        return this.okResult({
+          ...nextState,
+          inspection,
+          openedInUi,
+        });
+      }
+
+      case 'flashcards_list_decks': {
+        const decks = await this.readFlashcardsStore();
+        const deckId = sanitizeText(args.deckId, 120);
+        const query = sanitizeText(args.query, 160).toLowerCase();
+
+        const filtered = decks.filter(deck => {
+          if (deckId && deck.id !== deckId) return false;
+          if (!query) return true;
+          if (deck.title.toLowerCase().includes(query)) return true;
+          return deck.cards.some(
+            c => c.front.toLowerCase().includes(query) || c.back.toLowerCase().includes(query)
+          );
+        });
+
+        return this.okResult({
+          count: filtered.length,
+          decks: filtered.map(deck => ({
+            id: deck.id,
+            title: deck.title,
+            cardCount: deck.cards.length,
+            masteredCount: deck.cards.filter(c => c.known).length,
+            cards: deck.cards,
+          })),
+        });
+      }
+
+      case 'flashcards_create_deck': {
+        const title = sanitizeText(args.title, 160);
+        if (!title) return this.errResult('Deck title is required.');
+        if (!Array.isArray(args.cards)) {
+          return this.errResult('cards array of { front, back } objects is required.');
+        }
+
+        const now = Date.now();
+        const cards: FlashcardRecord[] = [];
+        for (const item of (args.cards as unknown[]).slice(0, 200)) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const rec = item as Record<string, unknown>;
+          const front = sanitizeText(rec.front, 500);
+          const back = sanitizeText(rec.back, 500);
+          if (!front || !back) continue;
+          cards.push({
+            id: `mcp-card-${now}-${cards.length}-${Math.random().toString(36).slice(2, 6)}`,
+            front,
+            back,
+            known: false,
+          });
+        }
+
+        if (cards.length === 0) {
+          return this.errResult('Provide at least one valid card with non-empty "front" and "back" text.');
+        }
+
+        const existing = await this.readFlashcardsStore();
+        const created: FlashcardDeckRecord = {
+          id: `mcp-deck-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          cards,
+        };
+        await this.writeFlashcardsStore([...existing, created], created.id);
+
+        const openedInUi = args.openInUi === true;
+        if (openedInUi) {
+          this.openToolInUi('flashcards-study');
+        }
+
+        return this.okResult({
+          created: {
+            id: created.id,
+            title: created.title,
+            cardCount: created.cards.length,
+            cards: created.cards,
+          },
+          totalDecks: existing.length + 1,
+          openedInUi,
+        });
+      }
+
+      case 'flashcards_add_cards': {
+        const deckId = sanitizeText(args.deckId, 120);
+        const deckTitle = sanitizeText(args.deckTitle, 160).toLowerCase();
+        if (!deckId && !deckTitle) {
+          return this.errResult('Provide either deckId or deckTitle.');
+        }
+        if (!Array.isArray(args.cards)) {
+          return this.errResult('cards array of { front, back } objects is required.');
+        }
+
+        const now = Date.now();
+        const newCards: FlashcardRecord[] = [];
+        for (const item of (args.cards as unknown[]).slice(0, 200)) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+          const rec = item as Record<string, unknown>;
+          const front = sanitizeText(rec.front, 500);
+          const back = sanitizeText(rec.back, 500);
+          if (!front || !back) continue;
+          newCards.push({
+            id: `mcp-card-${now}-${newCards.length}-${Math.random().toString(36).slice(2, 6)}`,
+            front,
+            back,
+            known: false,
+          });
+        }
+
+        if (newCards.length === 0) {
+          return this.errResult('Provide at least one valid card with non-empty "front" and "back" text.');
+        }
+
+        const existing = await this.readFlashcardsStore();
+        const targetIdx = existing.findIndex(d =>
+          deckId ? d.id === deckId : d.title.toLowerCase() === deckTitle
+        );
+        if (targetIdx < 0) {
+          return this.errResult(`Flashcard deck not found: ${deckId || args.deckTitle}`);
+        }
+
+        const target = existing[targetIdx];
+        const updatedDeck: FlashcardDeckRecord = {
+          ...target,
+          cards: [...target.cards, ...newCards],
+        };
+        const nextDecks = existing.map((d, idx) => (idx === targetIdx ? updatedDeck : d));
+        await this.writeFlashcardsStore(nextDecks, updatedDeck.id);
+
+        const openedInUi = args.openInUi === true;
+        if (openedInUi) {
+          this.openToolInUi('flashcards-study');
+        }
+
+        return this.okResult({
+          deckId: updatedDeck.id,
+          title: updatedDeck.title,
+          addedCount: newCards.length,
+          totalCards: updatedDeck.cards.length,
+          openedInUi,
+        });
+      }
+
+      case 'flashcards_delete_deck': {
+        const deckId = sanitizeText(args.deckId, 120);
+        if (!deckId) return this.errResult('deckId is required.');
+        const existing = await this.readFlashcardsStore();
+        const next = existing.filter(d => d.id !== deckId);
+        if (next.length === existing.length) {
+          return this.errResult(`Flashcard deck not found: ${deckId}`);
+        }
+        await this.writeFlashcardsStore(next);
+        return this.okResult({ deletedId: deckId, remainingCount: next.length });
       }
 
       case 'sql_run_query': {

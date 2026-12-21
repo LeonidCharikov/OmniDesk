@@ -43,6 +43,10 @@ import {
 import {
   ANSI_KEYBOARD_ROWS,
   computeStickMetrics,
+  FULL_MAIN_ROWS,
+  FULL_NAV_ROWS,
+  FULL_NUMPAD_KEYS,
+  getLayoutKeyCount,
   GHOSTING_CHALLENGES,
   isChallengeSatisfied,
   isKeyChatter,
@@ -350,6 +354,24 @@ describe('Keyboard NKRO, Mouse & Gamepad Input Diagnostics Logic', () => {
     expect(lat!.minMs).toBe(2.1);
     expect(lat!.maxMs).toBe(8.2);
     expect(lat!.count).toBe(5);
+  });
+
+  it('defines an exact 104-key Full-Size ANSI layout with Numpad and 87-key TKL layout', () => {
+    expect(getLayoutKeyCount('full')).toBe(104);
+    expect(getLayoutKeyCount('tkl')).toBe(87);
+    expect(FULL_NUMPAD_KEYS.length).toBe(17);
+
+    const allFullCodes = [
+      ...FULL_MAIN_ROWS.flat().filter(k => !k.spacer).map(k => k.code),
+      ...FULL_NAV_ROWS.flat().filter(k => !k.spacer).map(k => k.code),
+      ...FULL_NUMPAD_KEYS.map(k => k.code),
+    ];
+    expect(allFullCodes.length).toBe(104);
+    expect(new Set(allFullCodes).size).toBe(104);
+    expect(allFullCodes).toContain('NumLock');
+    expect(allFullCodes).toContain('Numpad0');
+    expect(allFullCodes).toContain('NumpadEnter');
+    expect(allFullCodes).toContain('PrintScreen');
   });
 });
 

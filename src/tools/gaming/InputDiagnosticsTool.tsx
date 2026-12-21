@@ -15,9 +15,15 @@ import { computePollingRateHz } from './reflex.logic';
 import {
   ANSI_KEYBOARD_ROWS,
   computeStickMetrics,
+  FULL_MAIN_ROWS,
+  FULL_NAV_ROWS,
+  FULL_NUMPAD_KEYS,
+  getLayoutKeyCount,
   GHOSTING_CHALLENGES,
   isChallengeSatisfied,
   isKeyChatter,
+  KeyCapSpec,
+  KeyboardLayoutId,
   summarizeLatencySamples,
 } from './inputDiagnostics.logic';
 
@@ -44,8 +50,10 @@ export const InputDiagnosticsTool: React.FC = () => {
   const [tab, setTab] = useState<DiagTab>('keyboard');
 
   // Keyboard NKRO / Ghosting state
+  const [keyboardLayout, setKeyboardLayout] = useState<KeyboardLayoutId>('full');
   const [pressedKeys, setPressedKeys] = useState<Set<string>>(() => new Set());
   const [testedKeys, setTestedKeys] = useState<Set<string>>(() => new Set());
+  const [lockLeds, setLockLeds] = useState({ num: false, caps: false, scroll: false });
   const [peakNkro, setPeakNkro] = useState(0);
   const [chatterCount, setChatterCount] = useState(0);
   const [passedChallenges, setPassedChallenges] = useState<Set<string>>(() => new Set());
@@ -91,9 +99,22 @@ export const InputDiagnosticsTool: React.FC = () => {
   useEffect(() => {
     if (tab !== 'keyboard' && tab !== 'latency') return;
 
+    const syncLockLeds = (e: KeyboardEvent) => {
+      if (typeof e.getModifierState !== 'function') return;
+      const num = e.getModifierState('NumLock');
+      const caps = e.getModifierState('CapsLock');
+      const scroll = e.getModifierState('ScrollLock');
+      setLockLeds(prev =>
+        prev.num === num && prev.caps === caps && prev.scroll === scroll
+          ? prev
+          : { num, caps, scroll }
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
+      syncLockLeds(e);
       const now = performance.now();
       const eventLagMs =
         e.timeStamp > 0 && now >= e.timeStamp && now - e.timeStamp < 500
@@ -142,6 +163,16 @@ export const InputDiagnosticsTool: React.FC = () => {
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       e.preventDefault();
+      syncLockLeds(e);
+      // PrintScreen often only dispatches keyup on Windows/browsers
+      if (e.code === 'PrintScreen') {
+        setTestedKeys(prev => {
+          if (prev.has(e.code)) return prev;
+          const next = new Set(prev);
+          next.add(e.code);
+          return next;
+        });
+      }
       setPressedKeys(prev => {
         if (!prev.has(e.code)) return prev;
         const next = new Set(prev);
@@ -360,7 +391,10 @@ export const InputDiagnosticsTool: React.FC = () => {
             </div>
             <div className="p-3.5 rounded-xl bg-slate-900/40 border border-slate-800">
               <span className="text-[11px] text-slate-400 block">{t('ind_keys_tested', 'Unique Keys Verified')}</span>
-              <span className="text-2xl font-mono font-bold text-white tabular-nums">{testedKeys.size}</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-2xl font-mono font-bold text-white tabular-nums">{testedKeys.size}</span>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">/ {getLayoutKeyCount(keyboardLayout)}</span>
+              </div>
             </div>
             <div className="p-3.5 rounded-xl bg-slate-900/40 border border-slate-800 flex items-center justify-between">
               <div>
@@ -391,32 +425,152 @@ export const InputDiagnosticsTool: React.FC = () => {
             </div>
           </div>
 
-          {/* Visual ANSI Keyboard Matrix */}
-          <div className="p-4 rounded-2xl bg-slate-900/40 border border-slate-800 overflow-x-auto">
-            <div className="min-w-[660px] space-y-1.5 select-none">
-              {ANSI_KEYBOARD_ROWS.map((row, rowIdx) => (
-                <div key={rowIdx} className="flex gap-1.5">
-                  {row.map(cap => {
-                    const active = pressedKeys.has(cap.code);
-                    const tested = testedKeys.has(cap.code);
-                    return (
-                      <div
-                        key={cap.code}
-                        style={{ flexGrow: cap.w ?? 1, flexBasis: 0 }}
-                        className={`h-11 rounded-lg border text-xs font-mono font-semibold flex items-center justify-center transition-all ${
-                          active
-                            ? 'bg-emerald-500 border-emerald-300 text-slate-950 scale-[0.96] shadow-md'
-                            : tested
-                              ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200'
-                              : 'bg-slate-950 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {cap.label}
+          {/* Visual ANSI Keyboard Matrix (Full-Size 104-Key Default / TKL / Compact) */}
+          <div className="p-4 rounded-2xl bg-slate-900/40 border border-slate-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800">
+                {(
+                  [
+                    { id: 'full' as KeyboardLayoutId, label: t('ind_kb_full', 'Full-Size (104 + Numpad)') },
+                    { id: 'tkl' as KeyboardLayoutId, label: t('ind_kb_tkl', 'TKL (87-Key)') },
+                    { id: 'compact' as KeyboardLayoutId, label: t('ind_kb_compact', 'Compact (75%)') },
+                  ] as const
+                ).map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setKeyboardLayout(item.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                      keyboardLayout === item.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 border border-emerald-300" />
+                  {t('ind_key_active', 'Held')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-indigo-600/35 border border-indigo-500/60" />
+                  {t('ind_key_verified', 'Verified')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-slate-950 border border-slate-700" />
+                  {t('ind_key_untested', 'Untested')}
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto pb-1">
+              {(() => {
+                const keyClass = (code: string) => {
+                  const active = pressedKeys.has(code);
+                  const tested = testedKeys.has(code);
+                  return `rounded-lg border text-[11px] font-mono font-semibold flex items-center justify-center transition-all ${
+                    active
+                      ? 'bg-emerald-500 border-emerald-300 text-slate-950 scale-[0.95] shadow-md'
+                      : tested
+                        ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200'
+                        : 'bg-slate-950 border-slate-800 text-slate-400'
+                  }`;
+                };
+
+                const renderFlexRow = (row: readonly KeyCapSpec[], rowIdx: number, extraBottomGap = false) => (
+                  <div key={rowIdx} className={`flex gap-1 ${extraBottomGap ? 'mb-2.5' : ''}`}>
+                    {row.map(cap =>
+                      cap.spacer ? (
+                        <div key={cap.code} style={{ flexGrow: cap.w ?? 1, flexBasis: 0 }} className="h-10" />
+                      ) : (
+                        <div
+                          key={cap.code}
+                          style={{ flexGrow: cap.w ?? 1, flexBasis: 0 }}
+                          className={`h-10 px-0.5 truncate ${keyClass(cap.code)}`}
+                          title={cap.code}
+                        >
+                          {cap.label}
+                        </div>
+                      )
+                    )}
+                  </div>
+                );
+
+                if (keyboardLayout === 'compact') {
+                  return (
+                    <div className="min-w-[660px] space-y-1.5 select-none">
+                      {ANSI_KEYBOARD_ROWS.map((row, rowIdx) => renderFlexRow(row, rowIdx))}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    className={`${
+                      keyboardLayout === 'full' ? 'min-w-[960px]' : 'min-w-[780px]'
+                    } flex items-start gap-3 select-none`}
+                  >
+                    {/* Main 15u Alphanumeric + Function Row Block */}
+                    <div className="flex-[15] space-y-1">
+                      {FULL_MAIN_ROWS.map((row, rowIdx) => renderFlexRow(row, rowIdx, rowIdx === 0))}
+                    </div>
+
+                    {/* 3u Navigation + Inverted-T Arrow Cluster */}
+                    <div className="flex-[3] space-y-1">
+                      {FULL_NAV_ROWS.map((row, rowIdx) => renderFlexRow(row, rowIdx, rowIdx === 0))}
+                    </div>
+
+                    {/* 4u Full-Size Numpad + Live Lock LEDs */}
+                    {keyboardLayout === 'full' && (
+                      <div className="flex-[4] flex flex-col">
+                        {/* Lock Indicator LEDs aligned with Function Row */}
+                        <div className="h-10 mb-2.5 px-2 rounded-lg bg-slate-950/60 border border-slate-800/80 flex items-center justify-around text-[10px] font-mono text-slate-400">
+                          {[
+                            { label: 'NUM', on: lockLeds.num },
+                            { label: 'CAPS', on: lockLeds.caps },
+                            { label: 'SCR', on: lockLeds.scroll },
+                          ].map(led => (
+                            <div key={led.label} className="flex flex-col items-center gap-0.5">
+                              <span
+                                className={`w-2 h-2 rounded-full transition-colors ${
+                                  led.on
+                                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]'
+                                    : 'bg-slate-700'
+                                }`}
+                              />
+                              <span>{led.label}</span>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* 4x5 Numpad Grid with tall 2u + / Enter and wide 2u 0 */}
+                        <div
+                          className="grid grid-cols-4 gap-1"
+                          style={{ gridTemplateRows: 'repeat(5, 2.5rem)' }}
+                        >
+                          {FULL_NUMPAD_KEYS.map(cap => (
+                            <div
+                              key={cap.code}
+                              style={{
+                                gridColumn: `${cap.colStart} / span ${cap.colSpan ?? 1}`,
+                                gridRow: `${cap.rowStart} / span ${cap.rowSpan ?? 1}`,
+                              }}
+                              className={`h-full px-0.5 truncate ${keyClass(cap.code)}`}
+                              title={cap.code}
+                            >
+                              {cap.label}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

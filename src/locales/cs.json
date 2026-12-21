@@ -4943,6 +4943,12 @@
   "ind_peak_nkro": "Peak NKRO Rollover",
   "ind_keys_tested": "Unique Keys Verified",
   "ind_chatter": "Key Chatter (<25ms)",
+  "ind_kb_full": "Plná (104 + Numpad)",
+  "ind_kb_tkl": "TKL (87 kláves)",
+  "ind_kb_compact": "Kompaktní (75 %)",
+  "ind_key_active": "Drženo",
+  "ind_key_verified": "Ověřeno",
+  "ind_key_untested": "Neotestováno",
   "ind_ghosting_combos": "Anti-Ghosting & Rollover Verification Combos",
   "ind_key_log": "Live Key Event Log",
   "ind_press_any_key": "Press multiple keys simultaneously to test NKRO and ghosting.",
@@ -5037,5 +5043,9 @@
   "rhy_aimrings_title": "Aim-Click Approach Circles",
   "rhy_aimrings_desc": "Click each numbered circle right when its shrinking gold approach ring aligns with the white rim on the beat.",
   "rhy_skillcheck_title": "Escalating Skill-Check Bar",
-  "rhy_skillcheck_desc": "Press Space or click right as the white needle crosses the green zone (gold center = Perfect)."
+  "rhy_skillcheck_desc": "Press Space or click right as the white needle crosses the green zone (gold center = Perfect).",
+  "mcp_cap_function_grapher_title": "2D Function Grapher & Plotter",
+  "mcp_cap_function_grapher_desc": "Inspect active curves or plot multiple mathematical expressions f(x), g(x), h(x) with viewport zoom and tangent analysis.",
+  "mcp_cap_flashcards_title": "Simple Flashcards (Study Deck)",
+  "mcp_cap_flashcards_desc": "Browse saved study decks, generate complete Q&A flashcard decks, append new cards, or remove decks."
 }

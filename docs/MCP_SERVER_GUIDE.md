@@ -46,7 +46,7 @@ All tools respect OmniDesk’s **Permission Level** (`readonly` vs `readwrite`).
 | Tool Name | Mode | Source / Tauri Integration | Capabilities & Parameters |
 | :--- | :--- | :--- | :--- |
 | `calendar_list_events` | `readonly` | `localStorage` (`omnidesk_calendar_events`) | List calendar events filtered by `dateFrom` (`YYYY-MM-DD`), `dateTo`, and `query`. |
-| `calendar_create_event` | `readwrite` | `localStorage` + `omnidesk-calendar-updated` event | Create an event (`date`, `hour`, `minute`, `durationMinutes`, `title`, `description`, `color`, `recurrence`). |
+| `calendar_create_event` | `readwrite` | `localStorage` + `omnidesk-calendar-updated` event | Create an event (`date`, `hour`, `minute`, `durationMinutes`, `title`, `description`, `color`, `recurrence`, optional `openInUi`). |
 | `calendar_delete_event` | `readwrite` | `localStorage` + `omnidesk-calendar-updated` event | Delete an event by `id`. |
 | `tasks_list` | `readonly` | `UserConfig.widgets.dailyTasks` + `omnidesk-kanban-board-v2` | Return sidebar daily tasks and Kanban board cards (`scope`: `all` \| `daily` \| `kanban`). |
 | `tasks_create` | `readwrite` | `saveUserConfig` / Kanban storage | Add a daily task or Kanban card (`target`, `text`, `column`, `priority`). |
@@ -61,8 +61,16 @@ All tools respect OmniDesk’s **Permission Level** (`readonly` vs `readwrite`).
 | `chart_list_types` | `readonly` | `chartStudio.logic.ts` | List all 17 chart families, 35 subtypes, color palettes, and sample presets. |
 | `chart_analyze_data` | `readonly` | `chartStudio.logic.ts` + `omnidesk_chart_studio_v1` | Parse CSV/TSV/JSON (or active chart data) and compute series stats, linear regression $R^2$, histogram bins, or box-plot quartiles. |
 | `chart_create_or_update` | `readwrite` | `localStorage` (`omnidesk_chart_studio_v1`) + `omnidesk-chart-studio-updated` | Load data or a preset into Chart Studio, configure chart family/subtype/labels/palette, and optionally open `chart-studio`. |
+| `diagram_list_shapes` | `readonly` | `diagramEditor.logic.ts` | List all 20 diagram node shapes, 9 relationship presets, built-in templates, and node color presets. |
 | `diagram_get_current` | `readonly` | `localStorage` (`omnidesk_diagram_studio_v2`) + `diagramEditor.logic.ts` | Inspect the active Diagram Studio document and export Mermaid markup and SQL DDL. |
+| `diagram_create_or_update` | `readwrite` | `localStorage` (`omnidesk_diagram_studio_v2`) + `omnidesk-diagram-studio-updated` | Generate or update a Flowchart, System Architecture, UML, ERD, or Mindmap diagram from `nodes`/`edges` or `templateId` with optional `autoLayout` and `openInUi`. |
 | `diagram_from_sql` | `readwrite` | `localStorage` (`omnidesk_diagram_studio_v2`) + `omnidesk-diagram-studio-updated` | Parse SQL `CREATE TABLE` DDL into an auto-laid-out visual SQL ERD in Diagram Studio and optionally open `diagram-editor`. |
+| `grapher_get_current` | `readonly` | `localStorage` (`omnidesk_function_grapher_v1`) + `safeMathParser.ts` | Inspect active 2D Function Grapher equations, viewport, evaluated $f(x_0)$ & tangent slope $f'(x_0)$, and presets. |
+| `grapher_plot_functions` | `readwrite` | `localStorage` (`omnidesk_function_grapher_v1`) + `omnidesk-function-grapher-updated` | Plot 1–6 mathematical expressions `f(x)` with optional colors, viewport (`centerX`, `centerY`, `scale`), `inspectX`, and `openInUi`. |
+| `flashcards_list_decks` | `readonly` | `localStorage` (`omnidesk_flashcards_v1`) | List or filter saved Simple Flashcards study decks with card/mastery counts and optional card contents. |
+| `flashcards_create_deck` | `readwrite` | `localStorage` + `idbStorage` + `omnidesk-flashcards-updated` | Create a new flashcard deck (`title`, `cards`: `{ front, back }[]`) and optionally open it in `flashcards-study`. |
+| `flashcards_add_cards` | `readwrite` | `localStorage` + `idbStorage` + `omnidesk-flashcards-updated` | Append new Q&A cards to an existing deck by `deckId` or `deckTitle` and optionally open `flashcards-study`. |
+| `flashcards_delete_deck` | `readwrite` | `localStorage` + `idbStorage` + `omnidesk-flashcards-updated` | Delete a flashcard deck by `deckId`. |
 | `sql_run_query` | `readonly` | `sqlPlaygroundEngine.ts` | Execute local SQL (`SELECT`, `WHERE`, `JOIN`, `GROUP BY`, `ORDER BY`, `LIMIT`) on inline JSON or CSV datasets. |
 | `desktop_hardware_specs` | `readonly` | Rust `desktop_get_hardware_specs` | Read native PC hardware specs (CPU, GPUs & VRAM, RAM modules, motherboard, disks, OS/kernel). |
 | `desktop_list_ports_and_processes` | `readonly` | Rust `desktop_list_ports` & `desktop_list_processes` | Read-only snapshot of active listening TCP/UDP ports and top OS processes by CPU/RAM. |
@@ -77,6 +85,8 @@ All tools respect OmniDesk’s **Permission Level** (`readonly` vs `readwrite`).
 - `omnidesk://snippets/list` — JSON list of reusable code & shell snippets in Snippet Vault.
 - `omnidesk://chart-studio/current` — Active Chart Studio configuration, dataset, and series statistics.
 - `omnidesk://diagram-studio/current` — Active Diagram Studio document with Mermaid and SQL DDL exports.
+- `omnidesk://function-grapher/current` — Active 2D Function Grapher expressions, viewport, and evaluated values.
+- `omnidesk://flashcards/decks` — Saved Simple Flashcards study decks and cards.
 - `omnidesk://system/telemetry` — Live system telemetry and runtime metadata.
 
 ### C. Local File System APIs (Tauri & Scoped Server Directory)

@@ -4,6 +4,8 @@ import {
   CHART_STUDIO_STORAGE_KEY,
   CROSSHAIR_ACTIVE_STORAGE_KEY,
   DIAGRAM_STUDIO_STORAGE_KEY,
+  FLASHCARDS_STORAGE_KEY,
+  FUNCTION_GRAPHER_STORAGE_KEY,
   isValidMcpWebSocketUrl,
   KANBAN_STORAGE_KEY,
   McpConnectionStatus,
@@ -845,9 +847,282 @@ describe('OmniDeskMcpClient', () => {
     const caps = client.getConnectedToolCapabilities().map(c => c.id);
     expect(caps).toContain('chart-studio');
     expect(caps).toContain('diagram-studio');
+    expect(caps).toContain('function-grapher');
+    expect(caps).toContain('flashcards');
     expect(caps).toContain('sql-playground');
     expect(caps).toContain('desktop-diagnostics');
     expect(caps).toContain('crosshair-studio');
+  });
+
+  it('supports diagram_list_shapes and diagram_create_or_update for general diagrams and templates', async () => {
+    const roClient = new OmniDeskMcpClient({ accessMode: 'readonly' });
+    const shapesRes = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 140,
+      method: 'tools/call',
+      params: { name: 'diagram_list_shapes', arguments: {} },
+    });
+    const shapesPayload = JSON.parse(
+      (shapesRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { shapes: Array<{ type: string }>; templates: Array<{ id: string }> };
+    expect(shapesPayload.shapes.some(s => s.type === 'flow-decision')).toBe(true);
+    expect(shapesPayload.shapes.some(s => s.type === 'uml-class')).toBe(true);
+    expect(shapesPayload.templates.length).toBeGreaterThan(0);
+
+    const blockedRes = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 141,
+      method: 'tools/call',
+      params: {
+        name: 'diagram_create_or_update',
+        arguments: {
+          nodes: [{ id: 'a', title: 'Start', type: 'flow-start' }],
+        },
+      },
+    });
+    expect(blockedRes?.error?.code).toBe(-32002);
+
+    const openSpy = vi.fn();
+    const diagramUpdated = vi.fn();
+    window.addEventListener('omnidesk-diagram-studio-updated', diagramUpdated);
+
+    const rwClient = new OmniDeskMcpClient({ accessMode: 'readwrite', onOpenTool: openSpy });
+    const createRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 142,
+      method: 'tools/call',
+      params: {
+        name: 'diagram_create_or_update',
+        arguments: {
+          title: 'Auth Flow',
+          autoLayout: true,
+          openInUi: true,
+          nodes: [
+            { id: 'start', title: 'User Login', type: 'flow-start', color: 'emerald' },
+            { id: 'check', title: 'Valid Token?', type: 'flow-decision', color: 'amber' },
+            { id: 'api', title: 'API Gateway', type: 'arch-service', color: 'indigo' },
+          ],
+          edges: [
+            { fromId: 'start', toId: 'check', label: 'POST /login' },
+            { fromId: 'check', toId: 'api', label: 'Yes', preset: 'flow' },
+          ],
+        },
+      },
+    });
+    const createPayload = JSON.parse(
+      (createRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { title: string; nodeCount: number; edgeCount: number; openedInUi: boolean; mermaid: string };
+    expect(createPayload.title).toBe('Auth Flow');
+    expect(createPayload.nodeCount).toBe(3);
+    expect(createPayload.edgeCount).toBe(2);
+    expect(createPayload.openedInUi).toBe(true);
+    expect(createPayload.mermaid).toContain('User Login');
+    expect(openSpy).toHaveBeenCalledWith('diagram-editor');
+    expect(diagramUpdated).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(DIAGRAM_STUDIO_STORAGE_KEY)).toContain('Auth Flow');
+
+    const tplRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 143,
+      method: 'tools/call',
+      params: {
+        name: 'diagram_create_or_update',
+        arguments: { templateId: shapesPayload.templates[0].id },
+      },
+    });
+    const tplPayload = JSON.parse(
+      (tplRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { nodeCount: number };
+    expect(tplPayload.nodeCount).toBeGreaterThan(0);
+
+    const diagramCap = rwClient.getConnectedToolCapabilities().find(c => c.id === 'diagram-studio');
+    expect(diagramCap?.exposedMcpTools).toContain('diagram_list_shapes');
+    expect(diagramCap?.exposedMcpTools).toContain('diagram_create_or_update');
+
+    window.removeEventListener('omnidesk-diagram-studio-updated', diagramUpdated);
+  });
+
+  it('supports 2D Function Grapher MCP tools, resource, and readonly enforcement', async () => {
+    const roClient = new OmniDeskMcpClient({ accessMode: 'readonly' });
+    const currentRes = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 150,
+      method: 'tools/call',
+      params: { name: 'grapher_get_current', arguments: {} },
+    });
+    const currentPayload = JSON.parse(
+      (currentRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { functions: Array<{ expr: string }>; presets: Array<{ name: string; expr: string }> };
+    expect(currentPayload.functions.length).toBeGreaterThan(0);
+    expect(currentPayload.presets.length).toBeGreaterThan(0);
+
+    const blockedPlot = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 151,
+      method: 'tools/call',
+      params: { name: 'grapher_plot_functions', arguments: { functions: ['x^2'] } },
+    });
+    expect(blockedPlot?.error?.code).toBe(-32002);
+
+    const openSpy = vi.fn();
+    const grapherUpdated = vi.fn();
+    window.addEventListener('omnidesk-function-grapher-updated', grapherUpdated);
+
+    const rwClient = new OmniDeskMcpClient({ accessMode: 'readwrite', onOpenTool: openSpy });
+    const invalidRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 152,
+      method: 'tools/call',
+      params: { name: 'grapher_plot_functions', arguments: { functions: ['sin((x'] } },
+    });
+    expect((invalidRes?.result as { isError?: boolean }).isError).toBe(true);
+
+    const plotRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 153,
+      method: 'tools/call',
+      params: {
+        name: 'grapher_plot_functions',
+        arguments: {
+          functions: ['x^2', { expr: '2*x + 1', name: 'g(x)', color: '#10b981' }],
+          inspectX: 2,
+          scale: 60,
+          openInUi: true,
+        },
+      },
+    });
+    const plotPayload = JSON.parse(
+      (plotRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as {
+      functions: Array<{ expr: string; name: string; color: string }>;
+      scale: number;
+      openedInUi: boolean;
+      inspection: { x: number; fx: number | null; slope: number | null };
+    };
+    expect(plotPayload.functions.length).toBe(2);
+    expect(plotPayload.scale).toBe(60);
+    expect(plotPayload.openedInUi).toBe(true);
+    expect(plotPayload.inspection.x).toBe(2);
+    expect(plotPayload.inspection.fx).toBeCloseTo(4, 3);
+    expect(plotPayload.inspection.slope).toBeCloseTo(4, 2);
+    expect(openSpy).toHaveBeenCalledWith('function-grapher');
+    expect(grapherUpdated).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(FUNCTION_GRAPHER_STORAGE_KEY)).toContain('2*x + 1');
+
+    const resRead = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 154,
+      method: 'resources/read',
+      params: { uri: 'omnidesk://function-grapher/current' },
+    });
+    const resText = (resRead?.result as { contents: Array<{ text: string }> }).contents[0].text;
+    expect(resText).toContain('2*x + 1');
+
+    window.removeEventListener('omnidesk-function-grapher-updated', grapherUpdated);
+  });
+
+  it('supports Simple Flashcards MCP tools, resource, live event detail, and readonly enforcement', async () => {
+    const roClient = new OmniDeskMcpClient({ accessMode: 'readonly' });
+    const blockedCreate = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 160,
+      method: 'tools/call',
+      params: {
+        name: 'flashcards_create_deck',
+        arguments: {
+          title: 'HTTP Status Codes',
+          cards: [{ front: '418', back: "I'm a teapot" }],
+        },
+      },
+    });
+    expect(blockedCreate?.error?.code).toBe(-32002);
+
+    const openSpy = vi.fn();
+    let lastActiveDeckId: string | undefined;
+    const onFlashcardsUpdated = (evt: Event) => {
+      lastActiveDeckId = (evt as CustomEvent<{ activeDeckId?: string }>).detail?.activeDeckId;
+    };
+    window.addEventListener('omnidesk-flashcards-updated', onFlashcardsUpdated);
+
+    const rwClient = new OmniDeskMcpClient({ accessMode: 'readwrite', onOpenTool: openSpy });
+    const createRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 161,
+      method: 'tools/call',
+      params: {
+        name: 'flashcards_create_deck',
+        arguments: {
+          title: 'HTTP Status Codes',
+          openInUi: true,
+          cards: [
+            { front: '200', back: 'OK' },
+            { front: '404', back: 'Not Found' },
+          ],
+        },
+      },
+    });
+    const createPayload = JSON.parse(
+      (createRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { created: { id: string; title: string; cardCount: number }; openedInUi: boolean };
+    expect(createPayload.created.title).toBe('HTTP Status Codes');
+    expect(createPayload.created.cardCount).toBe(2);
+    expect(createPayload.openedInUi).toBe(true);
+    expect(openSpy).toHaveBeenCalledWith('flashcards-study');
+    expect(lastActiveDeckId).toBe(createPayload.created.id);
+    expect(localStorage.getItem(FLASHCARDS_STORAGE_KEY)).toContain('HTTP Status Codes');
+
+    const addRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 162,
+      method: 'tools/call',
+      params: {
+        name: 'flashcards_add_cards',
+        arguments: {
+          deckTitle: 'http status codes',
+          cards: [{ front: '503', back: 'Service Unavailable' }],
+        },
+      },
+    });
+    const addPayload = JSON.parse(
+      (addRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { addedCount: number; totalCards: number };
+    expect(addPayload.addedCount).toBe(1);
+    expect(addPayload.totalCards).toBe(3);
+
+    const listRes = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 163,
+      method: 'tools/call',
+      params: { name: 'flashcards_list_decks', arguments: { query: 'HTTP' } },
+    });
+    const listPayload = JSON.parse(
+      (listRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { count: number; decks: Array<{ id: string; cards: Array<{ front: string }> }> };
+    expect(listPayload.count).toBe(1);
+    expect(listPayload.decks[0].cards.length).toBe(3);
+
+    const resRead = await roClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 164,
+      method: 'resources/read',
+      params: { uri: 'omnidesk://flashcards/decks' },
+    });
+    const resText = (resRead?.result as { contents: Array<{ text: string }> }).contents[0].text;
+    expect(resText).toContain('Service Unavailable');
+
+    const deleteRes = await rwClient.handleRequest({
+      jsonrpc: '2.0',
+      id: 165,
+      method: 'tools/call',
+      params: { name: 'flashcards_delete_deck', arguments: { deckId: createPayload.created.id } },
+    });
+    const deletePayload = JSON.parse(
+      (deleteRes?.result as { content: Array<{ text: string }> }).content[0].text
+    ) as { deletedId: string; remainingCount: number };
+    expect(deletePayload.deletedId).toBe(createPayload.created.id);
+    expect(deletePayload.remainingCount).toBe(0);
+
+    window.removeEventListener('omnidesk-flashcards-updated', onFlashcardsUpdated);
   });
 });
 
